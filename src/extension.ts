@@ -6,9 +6,10 @@ import {
 } from "./reference";
 import { getRepoInfo } from "./git";
 import { parseRemoteUrl, buildRemoteUrl } from "./remote-reference";
-import { FORMAT_PROFILES, resolveFormatConfig } from "./formats";
+import { resolveFormatConfig } from "./formats";
 
 const CONFIG_NS = "copyCodeRefForAi";
+const DEFAULT_FORMAT = "claude-code";
 
 type Mode = "relative" | "absolute";
 
@@ -38,14 +39,6 @@ export function activate(context: vscode.ExtensionContext) {
       () => copyRemoteReference(),
     ),
     vscode.commands.registerCommand("copyCodeRefForAi.copyAs", () => copyAs()),
-    // Intentionally a hidden command: registered here so the Explorer
-    // Cmd+Shift+C keybinding works, but deliberately NOT in package.json's
-    // contributes.commands or menus. See docs/adr/0001-hidden-copyfilereference-command.md
-    // Do not "fix" the missing palette entry — the omission is by design.
-    vscode.commands.registerCommand(
-      "copyCodeRefForAi.copyFileReference",
-      (uri?: vscode.Uri) => copyFileReference(uri),
-    ),
   );
 }
 
@@ -77,7 +70,12 @@ function resolveSelection(mode: Mode): ResolvedSelection | string {
   // AI agents universally expect POSIX-style paths. Normalize Windows backslashes
   // in the absolute branch; relative paths from asRelativePath are already forward-slashed.
   const absolutePath = fsPath.replace(/\\/g, "/");
-  const asRel = vscode.workspace.asRelativePath(doc.uri, false);
+  // Multi-root: include the folder name, otherwise src/app.ts is ambiguous
+  // across roots. Single-root output is unchanged.
+  const asRel = vscode.workspace.asRelativePath(
+    doc.uri,
+    (vscode.workspace.workspaceFolders?.length ?? 0) > 1,
+  );
   const hasRelative = asRel !== fsPath;
 
   let path: string;
@@ -157,7 +155,7 @@ async function copyReference(mode: Mode): Promise<void> {
   const { path, startLine, endLine, fellBack } = result;
 
   const cfg = vscode.workspace.getConfiguration(CONFIG_NS);
-  const formatSetting = cfg.get<string>("format", "custom");
+  const formatSetting = cfg.get<string>("format", DEFAULT_FORMAT);
   const formatConfig = resolveFormatConfig(formatSetting, getUserConfig());
 
   const reference = buildReference({ path, startLine, endLine }, formatConfig);
@@ -165,39 +163,6 @@ async function copyReference(mode: Mode): Promise<void> {
 
   const note = fellBack ? " (no workspace — used absolute)" : "";
   vscode.window.setStatusBarMessage(`Copied: ${reference}${note}`, 3000);
-}
-
-async function copyFileReference(uri?: vscode.Uri): Promise<void> {
-  const resolvedUri = uri ?? vscode.window.activeTextEditor?.document.uri;
-  if (!resolvedUri || resolvedUri.scheme !== "file") {
-    vscode.window.showWarningMessage(
-      "Copy File Reference: open or select a file first.",
-    );
-    return;
-  }
-
-  const cfg = vscode.workspace.getConfiguration(CONFIG_NS);
-  const mode = cfg.get<string>("explorerPathMode", "relative");
-
-  const fsPath = resolvedUri.fsPath.replace(/\\/g, "/");
-  const asRel = vscode.workspace.asRelativePath(resolvedUri, false);
-  const hasRelative = asRel !== fsPath;
-
-  const path = mode === "absolute" ? fsPath : hasRelative ? asRel : fsPath;
-
-  const formatConfig = resolveFormatConfig(
-    cfg.get<string>("format", "custom"),
-    getUserConfig(),
-  );
-  const fileRefPrefix = cfg.get<string | null>("fileRefPrefix", null);
-  const effectiveConfig =
-    fileRefPrefix !== null
-      ? { ...formatConfig, prefix: fileRefPrefix }
-      : formatConfig;
-
-  const reference = buildReference({ path }, effectiveConfig);
-  await vscode.env.clipboard.writeText(reference);
-  vscode.window.setStatusBarMessage(`Copied: ${reference}`, 3000);
 }
 
 async function copyAs(): Promise<void> {
@@ -216,23 +181,28 @@ async function copyAs(): Promise<void> {
     isRemote: boolean;
   };
 
-  const items: QuickPickItemEx[] = FORMAT_PROFILES.map((profile) => {
-    const ref = buildReference({ path, startLine, endLine }, profile);
-    return {
-      label: `$(file-code) ${profile.label}`,
-      description: ref,
-      value: ref,
-      isRemote: false,
-    };
-  });
+  const formatSetting = vscode.workspace
+    .getConfiguration(CONFIG_NS)
+    .get<string>("format", DEFAULT_FORMAT);
+  const activeConfig = resolveFormatConfig(formatSetting, userConfig);
 
-  const customRef = buildReference({ path, startLine, endLine }, userConfig);
-  items.push({
-    label: "$(gear) Custom (current settings)",
-    description: customRef,
-    value: customRef,
-    isRemote: false,
-  });
+  const codeRef = buildReference({ path, startLine, endLine }, activeConfig);
+  const fileRef = buildReference({ path }, activeConfig);
+  const items: QuickPickItemEx[] = [
+    {
+      label: "$(file-code) Code reference",
+      description: codeRef,
+      detail: `format: ${formatSetting}`,
+      value: codeRef,
+      isRemote: false,
+    },
+    {
+      label: "$(file) File only (no line numbers)",
+      description: fileRef,
+      value: fileRef,
+      isRemote: false,
+    },
+  ];
 
   const remoteResult = resolveRemoteUrl(docUri, startLine, endLine);
   items.push(

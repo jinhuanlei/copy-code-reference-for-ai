@@ -3,7 +3,7 @@
 ## Project Overview
 
 VS Code / Cursor extension that copies code references for different AI agents
-(like `@src/foo.ts:10-20`) to the clipboard for pasting into AI agents.
+(like `@src/foo.ts#10-20`) to the clipboard for pasting into AI agents.
 Published to both the VS Code Marketplace and the Open VSX Registry.
 
 - **Publisher**: see `package.json`
@@ -17,17 +17,16 @@ Published to both the VS Code Marketplace and the Open VSX Registry.
 | ----------------------- | ----------------- | ------------------ |
 | Copy Relative Reference | `Cmd+Shift+C`     | `Ctrl+Shift+C`     |
 | Copy Absolute Reference | `Cmd+Shift+Alt+C` | `Ctrl+Shift+Alt+C` |
+| Copy Code Reference as… | `Shift+Alt+C`     | `Ctrl+Alt+C`       |
 
-Both also appear in the editor right-click context menu.
+`Copy Code Reference as…` also appears in the editor right-click menu, and its
+quick-pick is where whole-file (no line number) references live.
 
 ## Architecture Decisions
 
 Non-obvious design choices are recorded as ADRs in `docs/adr/`. Read the
-relevant ADR before changing the area it covers.
-
-- [ADR 0001](docs/adr/0001-hidden-copyfilereference-command.md) —
-  `copyFileReference` is an intentionally hidden, keyboard-only command (not in
-  the command palette or menus). Do not "fix" the missing palette entry.
+relevant ADR before changing the area it covers. (None currently active — ADR
+0001 was removed along with the `copyFileReference` command it described.)
 
 ## Dev Workflow
 

@@ -39,7 +39,7 @@ suite("Extension Test Suite", () => {
     );
     const clipboard = await vscode.env.clipboard.readText();
 
-    const expected = `@${tempFile.replace(/\\/g, "/")}:2-3`;
+    const expected = `@${tempFile.replace(/\\/g, "/")}#2-3`;
     assert.strictEqual(clipboard, expected);
   });
 
@@ -59,23 +59,11 @@ suite("Extension Test Suite", () => {
     );
     const clipboard = await vscode.env.clipboard.readText();
 
-    const expected = `@${tempFile.replace(/\\/g, "/")}:1`;
+    const expected = `@${tempFile.replace(/\\/g, "/")}#1`;
     assert.strictEqual(clipboard, expected);
   });
 
-  test("copyFileReference copies a path reference with no line numbers", async () => {
-    await vscode.env.clipboard.writeText("");
-    await vscode.commands.executeCommand(
-      "copyCodeRefForAi.copyFileReference",
-      vscode.Uri.file(tempFile),
-    );
-    const clipboard = await vscode.env.clipboard.readText();
-
-    const expected = `@${tempFile.replace(/\\/g, "/")}`;
-    assert.strictEqual(clipboard, expected);
-  });
-
-  suite("hidden copyFileReference wiring (see docs/adr/0001)", () => {
+  suite("command wiring", () => {
     const pkg = vscode.extensions.getExtension(
       "jinhuanlei.copy-code-reference-for-ai",
     )?.packageJSON;
@@ -84,30 +72,25 @@ suite("Extension Test Suite", () => {
       assert.ok(pkg, "extension manifest should be available");
     });
 
-    test("copyFileReference is NOT in contributes.commands (kept hidden)", () => {
+    test("copyAs has a keybinding on every platform", () => {
+      const kb = (pkg.contributes?.keybindings ?? []).find(
+        (k: { command: string }) => k.command === "copyCodeRefForAi.copyAs",
+      );
+      assert.ok(kb, "copyAs must be bound");
+      assert.strictEqual(kb.key, "ctrl+alt+c");
+      assert.strictEqual(kb.mac, "shift+alt+c");
+    });
+
+    test("no keybinding points at a command that is not contributed", () => {
       const ids: string[] = (pkg.contributes?.commands ?? []).map(
         (c: { command: string }) => c.command,
       );
-      assert.ok(
-        !ids.includes("copyCodeRefForAi.copyFileReference"),
-        "copyFileReference must stay out of the command palette",
-      );
-    });
-
-    test("copyFileReference keybinding is registered", () => {
-      const keys: string[] = (pkg.contributes?.keybindings ?? []).map(
-        (k: { command: string }) => k.command,
-      );
-      assert.ok(keys.includes("copyCodeRefForAi.copyFileReference"));
-    });
-
-    test("explicit activation event keeps the keybinding working", () => {
-      assert.ok(
-        (pkg.activationEvents ?? []).includes(
-          "onCommand:copyCodeRefForAi.copyFileReference",
-        ),
-        "missing onCommand activation event would cause 'command not found'",
-      );
+      for (const k of pkg.contributes?.keybindings ?? []) {
+        assert.ok(
+          ids.includes(k.command),
+          `keybinding for ${k.command} has no contributed command`,
+        );
+      }
     });
   });
 

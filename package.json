@@ -15,9 +15,17 @@
   "categories": [
     "Other"
   ],
-  "activationEvents": [
-    "onCommand:copyCodeRefForAi.copyFileReference"
+  "keywords": [
+    "ai",
+    "claude",
+    "claude code",
+    "cursor",
+    "copilot",
+    "copy path",
+    "code reference",
+    "permalink"
   ],
+  "activationEvents": [],
   "main": "./dist/extension.js",
   "contributes": {
     "commands": [
@@ -56,10 +64,10 @@
         "when": "editorTextFocus"
       },
       {
-        "command": "copyCodeRefForAi.copyFileReference",
-        "key": "ctrl+shift+c",
-        "mac": "cmd+shift+c",
-        "when": "explorerViewletFocus"
+        "command": "copyCodeRefForAi.copyAs",
+        "key": "ctrl+alt+c",
+        "mac": "shift+alt+c",
+        "when": "editorTextFocus"
       }
     ],
     "menus": {
@@ -76,17 +84,17 @@
         "copyCodeRefForAi.prefix": {
           "type": "string",
           "default": "@",
-          "description": "Prefix character for the reference (e.g. @ or #)."
+          "description": "Prefix character for the reference (e.g. @ or #). Only used when \"format\" is \"custom\"."
         },
         "copyCodeRefForAi.pathLineSeparator": {
           "type": "string",
           "default": ":",
-          "description": "Separator between the path and the first line number."
+          "description": "Separator between the path and the first line number. Only used when \"format\" is \"custom\"."
         },
         "copyCodeRefForAi.lineRangeSeparator": {
           "type": "string",
           "default": "-",
-          "description": "Separator between the start and end line numbers."
+          "description": "Separator between the start and end line numbers. Only used when \"format\" is \"custom\"."
         },
         "copyCodeRefForAi.remoteRef": {
           "type": "string",
@@ -96,23 +104,6 @@
           ],
           "default": "commit",
           "description": "Whether the remote permalink uses the current branch name (mutable) or commit hash (stable permalink)."
-        },
-        "copyCodeRefForAi.explorerPathMode": {
-          "type": "string",
-          "enum": [
-            "relative",
-            "absolute"
-          ],
-          "default": "relative",
-          "description": "Whether the explorer/tab right-click copies a relative or absolute path."
-        },
-        "copyCodeRefForAi.fileRefPrefix": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "default": null,
-          "description": "Prefix for file references (path without line numbers, e.g. @ or #). When null (default), inherits the prefix from the active format profile."
         },
         "copyCodeRefForAi.format": {
           "type": "string",
@@ -128,8 +119,8 @@
             "OpenCode format: @path:line-line",
             "Plain format: path:line-line (no prefix)"
           ],
-          "default": "custom",
-          "description": "Preset format profile for code references. When set to anything other than 'custom', the profile overrides prefix/pathLineSeparator/lineRangeSeparator settings."
+          "default": "claude-code",
+          "description": "Reference format. Defaults to Claude Code's @path#line-line, which every current AI agent parses. Set to 'custom' to drive the format from the prefix/pathLineSeparator/lineRangeSeparator settings instead."
         }
       }
     }
@@ -156,8 +147,8 @@
     "@types/mocha": "^10.0.10",
     "@types/node": "^22.19.21",
     "@types/vscode": "~1.75.0",
-    "@vscode/test-cli": "^0.0.12",
-    "@vscode/test-electron": "^2.5.2",
+    "@vscode/test-cli": "^0.0.15",
+    "@vscode/test-electron": "^3.1.0",
     "esbuild": "^0.27.3",
     "eslint": "^9.39.3",
     "husky": "^9.1.7",
