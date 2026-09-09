@@ -3,6 +3,36 @@
 All notable changes to the "copy-code-reference-for-ai" extension will be
 documented in this file.
 
+## [0.2.0] - 2026-09-08
+
+### Changed
+
+- **Breaking:** `format` now defaults to `"claude-code"`, so the default output
+  is `@src/foo.ts#10-20` instead of `@src/foo.ts:10-20`. Set
+  `"copyCodeRefForAi.format": "opencode"` to keep the previous `:` separator.
+- **Copy Code Reference as...** is now bound to `Ctrl+Alt+C` / `Shift+Alt+C`.
+- The quick-pick no longer lists every format profile. It shows three choices —
+  code reference (following your `format` setting), file only, and remote
+  permalink — since current AI agents parse all the separator variants.
+- Relative paths now include the workspace folder name in multi-root workspaces,
+  which were previously ambiguous across roots.
+
+### Removed
+
+- **Breaking:** the hidden `copyFileReference` command and its Explorer
+  `Ctrl+Shift+C` / `Cmd+Shift+C` binding. It copied the wrong file whenever the
+  Explorer selection differed from the active editor. Whole-file references now
+  live in the **Copy Code Reference as...** quick-pick.
+- **Breaking:** the `explorerPathMode` and `fileRefPrefix` settings, which only
+  configured that command.
+
+### Fixed
+
+- `npm test` could not start on macOS — the test runner looked for
+  `Contents/MacOS/Electron`, which VS Code renamed to `Code`.
+
+<!-- 0.1.1 through 0.1.9 were released without changelog entries. -->
+
 ## [0.1.0] - 2026-04-18
 
 ### Added
