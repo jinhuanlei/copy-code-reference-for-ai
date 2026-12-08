@@ -30,7 +30,9 @@ Works with both VS Code and Cursor.
 - In a multi-root workspace the relative path is prefixed with the workspace
   folder name, so `src/app.ts` in two roots stays unambiguous.
 - The remote reference command copies a GitHub/GitLab/Bitbucket permalink. After
-  copying, a prompt offers to **Open in Browser**.
+  copying, a prompt offers to **Open in Browser**. It warns when the file has
+  uncommitted changes or the commit (or branch) is not pushed, and says why when
+  it cannot build a link.
 
 ## "Copy as..." quick-pick
 

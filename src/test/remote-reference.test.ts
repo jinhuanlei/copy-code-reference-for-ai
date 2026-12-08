@@ -2,6 +2,8 @@ import * as assert from "assert";
 import {
   parseRemoteUrl,
   buildRemoteUrl,
+  permalinkWarning,
+  redactCredentials,
   ParsedRemote,
 } from "../remote-reference";
 
@@ -89,6 +91,90 @@ suite("parseRemoteUrl", () => {
         },
       );
     });
+
+    test("ssh.bitbucket.org host", () => {
+      assert.deepStrictEqual(
+        parseRemoteUrl("git@ssh.bitbucket.org:owner/repo.git"),
+        {
+          host: "bitbucket",
+          owner: "owner",
+          repo: "repo",
+        },
+      );
+    });
+  });
+
+  test("GitLab subgroups stay in the owner", () => {
+    assert.deepStrictEqual(
+      parseRemoteUrl("https://gitlab.com/group/sub/repo.git"),
+      { host: "gitlab", owner: "group/sub", repo: "repo" },
+    );
+  });
+
+  test("ssh URL port is not part of the path", () => {
+    assert.deepStrictEqual(
+      parseRemoteUrl("ssh://git@github.com:22/owner/repo.git"),
+      { host: "github", owner: "owner", repo: "repo" },
+    );
+  });
+
+  test("trailing slash is ignored", () => {
+    assert.deepStrictEqual(parseRemoteUrl("https://github.com/owner/repo/"), {
+      host: "github",
+      owner: "owner",
+      repo: "repo",
+    });
+  });
+
+  test("credentials are removed before a URL is displayed", () => {
+    assert.strictEqual(
+      redactCredentials("https://user:s3@cret@git.example.com/o/r.git"),
+      "https://git.example.com/o/r.git",
+    );
+  });
+
+  test("permalinkWarning covers dirty and unpushed states", () => {
+    const clean = {
+      fileChanged: false,
+      useCommit: true,
+      commitPushed: true,
+      branch: "main",
+      hasUpstream: true,
+      ahead: 0,
+    };
+    assert.strictEqual(permalinkWarning(clean), undefined);
+    assert.match(
+      permalinkWarning({ ...clean, fileChanged: true })!,
+      /uncommitted/,
+    );
+    assert.match(
+      permalinkWarning({ ...clean, commitPushed: false })!,
+      /not pushed/,
+    );
+    // a new local branch on an already pushed commit is a working commit link
+    assert.strictEqual(
+      permalinkWarning({ ...clean, hasUpstream: false }),
+      undefined,
+    );
+    const branchMode = { ...clean, useCommit: false };
+    assert.match(
+      permalinkWarning({ ...branchMode, hasUpstream: false })!,
+      /404/,
+    );
+    assert.match(permalinkWarning({ ...branchMode, ahead: 1 })!, /404/);
+  });
+
+  test("buildRemoteUrl encodes path and ref", () => {
+    assert.strictEqual(
+      buildRemoteUrl(
+        { host: "github", owner: "o", repo: "r" },
+        "C#/a b?100%.ts",
+        1,
+        1,
+        "fix/#1",
+      ),
+      "https://github.com/o/r/blob/fix/%231/C%23/a%20b%3F100%25.ts#L1",
+    );
   });
 
   test("unknown host returns null", () => {

@@ -1,3 +1,4 @@
+import * as path from "path";
 import * as vscode from "vscode";
 import {
   buildReference,
@@ -5,7 +6,12 @@ import {
   FormatterConfig,
 } from "./reference";
 import { getRepoInfo } from "./git";
-import { parseRemoteUrl, buildRemoteUrl } from "./remote-reference";
+import {
+  parseRemoteUrl,
+  buildRemoteUrl,
+  permalinkWarning,
+  redactCredentials,
+} from "./remote-reference";
 import { resolveFormatConfig } from "./formats";
 
 const CONFIG_NS = "copyCodeRefForAi";
@@ -21,24 +27,28 @@ interface ResolvedSelection {
 }
 
 type RemoteUrlResult =
-  | { kind: "ok"; url: string }
+  | { kind: "ok"; url: string; warning?: string }
   | { kind: "error"; message: string };
 
+let warnedIgnoredSettings = false;
+
 export function activate(context: vscode.ExtensionContext) {
+  const register = (name: string, run: () => Promise<void>) =>
+    vscode.commands.registerCommand(`${CONFIG_NS}.${name}`, async () => {
+      try {
+        await run();
+      } catch (err) {
+        console.error(err);
+        const reason = err instanceof Error ? err.message : String(err);
+        vscode.window.showErrorMessage(`Copy Code Reference failed: ${reason}`);
+      }
+    });
+
   context.subscriptions.push(
-    vscode.commands.registerCommand(
-      "copyCodeRefForAi.copyRelativeReference",
-      () => copyReference("relative"),
-    ),
-    vscode.commands.registerCommand(
-      "copyCodeRefForAi.copyAbsoluteReference",
-      () => copyReference("absolute"),
-    ),
-    vscode.commands.registerCommand(
-      "copyCodeRefForAi.copyRemoteReference",
-      () => copyRemoteReference(),
-    ),
-    vscode.commands.registerCommand("copyCodeRefForAi.copyAs", () => copyAs()),
+    register("copyRelativeReference", () => copyReference("relative")),
+    register("copyAbsoluteReference", () => copyReference("absolute")),
+    register("copyRemoteReference", copyRemoteReference),
+    register("copyAs", copyAs),
   );
 }
 
@@ -92,24 +102,61 @@ function resolveSelection(mode: Mode): ResolvedSelection | string {
   return { path, startLine, endLine, fellBack };
 }
 
-function getUserConfig(): FormatterConfig {
+function getFormat(): { formatSetting: string; config: FormatterConfig } {
   const cfg = vscode.workspace.getConfiguration(CONFIG_NS);
+  const formatSetting = cfg.get<string>("format", DEFAULT_FORMAT);
+  warnIfCustomSettingsIgnored(cfg);
   return {
-    prefix: cfg.get<string>("prefix", "@"),
-    pathLineSeparator: cfg.get<string>("pathLineSeparator", ":"),
-    lineRangeSeparator: cfg.get<string>("lineRangeSeparator", "-"),
+    formatSetting,
+    config: resolveFormatConfig(formatSetting, {
+      prefix: cfg.get<string>("prefix", "@"),
+      pathLineSeparator: cfg.get<string>("pathLineSeparator", ":"),
+      lineRangeSeparator: cfg.get<string>("lineRangeSeparator", "-"),
+    }),
   };
 }
 
-function resolveRemoteUrl(
-  docUri: vscode.Uri,
+function warnIfCustomSettingsIgnored(cfg: vscode.WorkspaceConfiguration): void {
+  const isSet = (key: string) => {
+    const i = cfg.inspect(key);
+    return (
+      (i?.globalValue ?? i?.workspaceValue ?? i?.workspaceFolderValue) !==
+      undefined
+    );
+  };
+  // an explicit "format" is a deliberate choice, so only warn without one
+  const ignored = ["prefix", "pathLineSeparator", "lineRangeSeparator"];
+  if (warnedIgnoredSettings || isSet("format") || !ignored.some(isSet)) {
+    return;
+  }
+  warnedIgnoredSettings = true;
+
+  const action = "Open Settings";
+  void vscode.window
+    .showWarningMessage(
+      `Your prefix/separator settings are ignored unless "${CONFIG_NS}.format" is "custom".`,
+      action,
+    )
+    .then((answer) => {
+      if (answer === action) {
+        return vscode.commands.executeCommand(
+          "workbench.action.openSettings",
+          `${CONFIG_NS}.format`,
+        );
+      }
+    });
+}
+
+async function resolveRemoteUrl(
+  doc: vscode.TextDocument,
   startLine: number | undefined,
   endLine: number | undefined,
-): RemoteUrlResult {
-  const repoResult = getRepoInfo(docUri);
+): Promise<RemoteUrlResult> {
+  const repoResult = await getRepoInfo(doc.uri);
   if (repoResult.kind === "error") {
     const messages = {
-      "no-extension": "Git extension is not available.",
+      "no-extension": "Git extension is disabled or not available.",
+      loading: "Git is still loading. Try again in a moment.",
       "no-repo": "File is not inside a git repository.",
       "no-remote": "No remote found for this repository.",
     } as const;
@@ -121,7 +168,7 @@ function resolveRemoteUrl(
   if (!parsed) {
     return {
       kind: "error",
-      message: `Unsupported remote "${info.remoteUrl}".`,
+      message: `Unsupported remote "${redactCredentials(info.remoteUrl)}". Supported: github.com, gitlab.com, bitbucket.org.`,
     };
   }
 
@@ -133,16 +180,38 @@ function resolveRemoteUrl(
     return { kind: "error", message: "Could not determine git ref." };
   }
 
-  const rootPath = info.rootUri.fsPath.replace(/\\/g, "/");
-  const filePath = docUri.fsPath.replace(/\\/g, "/");
-  const relativePath = filePath.startsWith(rootPath + "/")
-    ? filePath.slice(rootPath.length + 1)
-    : filePath;
+  const relativePath = path
+    .relative(info.rootUri.fsPath, doc.uri.fsPath)
+    .replace(/\\/g, "/");
+  if (relativePath.startsWith("../") || path.isAbsolute(relativePath)) {
+    return {
+      kind: "error",
+      message: `File is outside the repository root "${info.rootUri.fsPath}".`,
+    };
+  }
 
   return {
     kind: "ok",
     url: buildRemoteUrl(parsed, relativePath, startLine, endLine, ref),
+    warning: permalinkWarning({
+      ...info,
+      useCommit,
+      fileChanged: info.fileChanged || doc.isDirty,
+    }),
   };
+}
+
+async function announceRemoteUrl(url: string, warning?: string): Promise<void> {
+  const action = "Open in Browser";
+  const answer = warning
+    ? await vscode.window.showWarningMessage(
+        `Copied permalink. ${warning} ${url}`,
+        action,
+      )
+    : await vscode.window.showInformationMessage(`Copied: ${url}`, action);
+  if (answer === action) {
+    await vscode.env.openExternal(vscode.Uri.parse(url));
+  }
 }
 
 async function copyReference(mode: Mode): Promise<void> {
@@ -154,11 +223,8 @@ async function copyReference(mode: Mode): Promise<void> {
 
   const { path, startLine, endLine, fellBack } = result;
 
-  const cfg = vscode.workspace.getConfiguration(CONFIG_NS);
-  const formatSetting = cfg.get<string>("format", DEFAULT_FORMAT);
-  const formatConfig = resolveFormatConfig(formatSetting, getUserConfig());
-
-  const reference = buildReference({ path, startLine, endLine }, formatConfig);
+  const { config } = getFormat();
+  const reference = buildReference({ path, startLine, endLine }, config);
   await vscode.env.clipboard.writeText(reference);
 
   const note = fellBack ? " (no workspace — used absolute)" : "";
@@ -173,76 +239,57 @@ async function copyAs(): Promise<void> {
   }
 
   const { path, startLine, endLine } = result;
-  const userConfig = getUserConfig();
-  const docUri = vscode.window.activeTextEditor!.document.uri;
+  const doc = vscode.window.activeTextEditor!.document;
+  const { formatSetting, config } = getFormat();
 
-  type QuickPickItemEx = vscode.QuickPickItem & {
-    value: string | null;
-    isRemote: boolean;
-  };
+  // no value marks the remote item
+  type QuickPickItemEx = vscode.QuickPickItem & { value?: string };
 
-  const formatSetting = vscode.workspace
-    .getConfiguration(CONFIG_NS)
-    .get<string>("format", DEFAULT_FORMAT);
-  const activeConfig = resolveFormatConfig(formatSetting, userConfig);
-
-  const codeRef = buildReference({ path, startLine, endLine }, activeConfig);
-  const fileRef = buildReference({ path }, activeConfig);
+  const codeRef = buildReference({ path, startLine, endLine }, config);
+  const fileRef = buildReference({ path }, config);
+  const remoteResult = await resolveRemoteUrl(doc, startLine, endLine);
   const items: QuickPickItemEx[] = [
     {
       label: "$(file-code) Code reference",
       description: codeRef,
       detail: `format: ${formatSetting}`,
       value: codeRef,
-      isRemote: false,
     },
     {
       label: "$(file) File only (no line numbers)",
       description: fileRef,
       value: fileRef,
-      isRemote: false,
     },
-  ];
-
-  const remoteResult = resolveRemoteUrl(docUri, startLine, endLine);
-  items.push(
     remoteResult.kind === "ok"
       ? {
           label: "$(link) Remote Permalink",
           description: remoteResult.url,
-          value: remoteResult.url,
-          isRemote: true,
+          detail: remoteResult.warning,
         }
       : {
           label: "$(link) Remote Permalink",
           description: `(${remoteResult.message})`,
-          value: null,
-          isRemote: true,
         },
-  );
+  ];
 
   const picked = await vscode.window.showQuickPick(items, {
     placeHolder: "Copy reference as…",
     matchOnDescription: true,
   });
-
-  if (!picked || picked.value === null) {
+  if (!picked) {
     return;
   }
 
-  await vscode.env.clipboard.writeText(picked.value);
-
-  if (picked.isRemote) {
-    const action = "Open in Browser";
-    const answer = await vscode.window.showInformationMessage(
-      `Copied: ${picked.value}`,
-      action,
-    );
-    if (answer === action) {
-      await vscode.env.openExternal(vscode.Uri.parse(picked.value));
-    }
-  } else {
+  if (picked.value !== undefined) {
+    await vscode.env.clipboard.writeText(picked.value);
     vscode.window.setStatusBarMessage(`Copied: ${picked.value}`, 3000);
+  } else if (remoteResult.kind === "ok") {
+    await vscode.env.clipboard.writeText(remoteResult.url);
+    await announceRemoteUrl(remoteResult.url, remoteResult.warning);
+  } else {
+    vscode.window.showWarningMessage(
+      `Copy Remote Reference: ${remoteResult.message}`,
+    );
   }
 }
 
@@ -257,7 +304,7 @@ async function copyRemoteReference(): Promise<void> {
 
   const { startLine, endLine } = result;
   const doc = vscode.window.activeTextEditor!.document;
-  const remoteResult = resolveRemoteUrl(doc.uri, startLine, endLine);
+  const remoteResult = await resolveRemoteUrl(doc, startLine, endLine);
 
   if (remoteResult.kind === "error") {
     vscode.window.showWarningMessage(
@@ -266,14 +313,6 @@ async function copyRemoteReference(): Promise<void> {
     return;
   }
 
-  const { url } = remoteResult;
-  await vscode.env.clipboard.writeText(url);
-  const action = "Open in Browser";
-  const answer = await vscode.window.showInformationMessage(
-    `Copied: ${url}`,
-    action,
-  );
-  if (answer === action) {
-    await vscode.env.openExternal(vscode.Uri.parse(url));
-  }
+  await vscode.env.clipboard.writeText(remoteResult.url);
+  await announceRemoteUrl(remoteResult.url, remoteResult.warning);
 }

@@ -10,43 +10,23 @@ const HOST_MAP: Record<string, RemoteHost> = {
   "github.com": "github",
   "gitlab.com": "gitlab",
   "bitbucket.org": "bitbucket",
+  "ssh.bitbucket.org": "bitbucket",
 };
 
 export function parseRemoteUrl(url: string): ParsedRemote | null {
   let host: string;
-  let owner: string;
-  let repo: string;
+  let repoPath: string;
 
-  // SSH: git@github.com:owner/repo.git  or  ssh://git@github.com/owner/repo.git
-  const sshColonMatch = url.match(
-    /^(?:ssh:\/\/)?git@([^:/]+)[:/](.+?)(?:\.git)?$/,
-  );
-  if (sshColonMatch) {
-    host = sshColonMatch[1];
-    const parts = sshColonMatch[2].split("/");
-    if (parts.length < 2) {
-      return null;
-    }
-    owner = parts[0];
-    repo = parts[1];
+  // scp form only: ssh:// goes through URL, which keeps the port out of the path
+  const scpMatch = url.match(/^git@([^:/]+):(.+)$/);
+  if (scpMatch) {
+    [, host, repoPath] = scpMatch;
   } else {
-    // HTTPS: https://github.com/owner/repo.git
-    let parsed: URL;
     try {
-      parsed = new URL(url);
+      ({ hostname: host, pathname: repoPath } = new URL(url));
     } catch {
       return null;
     }
-    host = parsed.hostname;
-    const segments = parsed.pathname
-      .replace(/^\//, "")
-      .replace(/\.git$/, "")
-      .split("/");
-    if (segments.length < 2) {
-      return null;
-    }
-    owner = segments[0];
-    repo = segments[1];
   }
 
   const remoteHost = HOST_MAP[host];
@@ -54,7 +34,50 @@ export function parseRemoteUrl(url: string): ParsedRemote | null {
     return null;
   }
 
-  return { host: remoteHost, owner, repo };
+  const segments = repoPath
+    .replace(/\/+$/, "")
+    .replace(/\.git$/, "")
+    .split("/")
+    .filter(Boolean);
+  const repo = segments.pop();
+  if (!repo || segments.length === 0) {
+    return null;
+  }
+
+  // everything before the repo, so GitLab subgroups survive
+  return { host: remoteHost, owner: segments.join("/"), repo };
+}
+
+export function redactCredentials(url: string): string {
+  return url.replace(/\/\/[^/]*@/, "//");
+}
+
+export function permalinkWarning(state: {
+  fileChanged: boolean;
+  useCommit: boolean;
+  commitPushed: boolean | undefined;
+  branch: string | undefined;
+  hasUpstream: boolean;
+  ahead: number | undefined;
+}): string | undefined {
+  const warnings: string[] = [];
+  if (state.fileChanged) {
+    warnings.push("File has uncommitted changes: line numbers may not match.");
+  }
+  // a commit link only needs the commit on a remote; a branch link needs the branch
+  if (state.useCommit || !state.branch) {
+    if (state.commitPushed === false) {
+      warnings.push("Commit is not pushed: the link may 404.");
+    }
+  } else if (!state.hasUpstream || (state.ahead ?? 0) > 0) {
+    warnings.push("Branch has unpushed work: the link may 404.");
+  }
+  return warnings.length ? warnings.join(" ") : undefined;
+}
+
+// encodeURI keeps "#" and "?", which would cut the path short
+function encodePath(value: string): string {
+  return encodeURI(value).replace(/#/g, "%23").replace(/\?/g, "%3F");
 }
 
 export function buildRemoteUrl(
@@ -67,6 +90,7 @@ export function buildRemoteUrl(
   const { host, owner, repo } = remote;
   const hasLines = startLine !== undefined && endLine !== undefined;
   const isSingleLine = hasLines && startLine === endLine;
+  const target = `${encodePath(ref)}/${encodePath(filePath)}`;
 
   switch (host) {
     case "github": {
@@ -75,7 +99,7 @@ export function buildRemoteUrl(
         : isSingleLine
           ? `#L${startLine}`
           : `#L${startLine}-L${endLine}`;
-      return `https://github.com/${owner}/${repo}/blob/${ref}/${filePath}${anchor}`;
+      return `https://github.com/${owner}/${repo}/blob/${target}${anchor}`;
     }
     case "gitlab": {
       const anchor = !hasLines
@@ -83,7 +107,7 @@ export function buildRemoteUrl(
         : isSingleLine
           ? `#L${startLine}`
           : `#L${startLine}-${endLine}`;
-      return `https://gitlab.com/${owner}/${repo}/-/blob/${ref}/${filePath}${anchor}`;
+      return `https://gitlab.com/${owner}/${repo}/-/blob/${target}${anchor}`;
     }
     case "bitbucket": {
       const anchor = !hasLines
@@ -91,7 +115,7 @@ export function buildRemoteUrl(
         : isSingleLine
           ? `#lines-${startLine}`
           : `#lines-${startLine}:${endLine}`;
-      return `https://bitbucket.org/${owner}/${repo}/src/${ref}/${filePath}${anchor}`;
+      return `https://bitbucket.org/${owner}/${repo}/src/${target}${anchor}`;
     }
   }
 }
