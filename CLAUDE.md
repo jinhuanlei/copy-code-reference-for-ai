@@ -45,15 +45,21 @@ Build output lands in `dist/extension.js`. The `.vsix` package is produced by
 
 ## SDLC — Making Changes
 
-1. **Branch** — work on a feature branch; commit directly to `main` if user
-   approves.
+1. **Branch** — work on a local branch or worktree; see Git workflow below.
 2. **Develop** — edit `src/`. Use `npm run watch` for live feedback.
 3. **Test** — run `npm test` before marking work done. Tests live in
    `src/test/`.
 4. **Type-check & lint** — `npm run compile` must pass cleanly (zero errors,
    zero warnings).
-5. **PR / Push** — open a pull request against `main`, or push directly to
-   `main` with user approval.
+5. **Ship** — squash merge into local `main` and push, with user approval.
+
+## Git workflow
+
+This is a solo project. Do not open pull requests or push feature branches.
+
+- Local branches and worktrees are allowed and encouraged, especially for parallel tasks. Small changes may be committed directly to `main`.
+- Ship only when the user asks. In the main checkout, on `main`: `git pull --ff-only`, `git merge --squash <branch>`, run the project's checks, commit, `git push`.
+- After the push succeeds, remove the worktree and delete the branch with `git branch -D <branch>` (`-d` refuses squash-merged branches). Check first that the branch has no commits or uncommitted files that were left out.
 
 ## Release Process — REQUIRES USER APPROVAL
 
